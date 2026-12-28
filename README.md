@@ -27,6 +27,7 @@ ml2_detecao_falhas/
 ├── 02_preparacao_modelos.py      Etapa 2 · preparação dos dados e primeiros modelos
 ├── 03_modelacao_avancada.py      Etapa 3 · validação cruzada, otimização, limiar, teste e interpretação
 ├── demo.py                       demonstração rápida com o modelo guardado
+├── notebooks/apresentacao.ipynb  notebook da apresentação (lê os resultados guardados, corre em segundos)
 ├── src/
 │   └── preparacao.py             código partilhado: leitura, variáveis derivadas, divisão e pipeline
 ├── data/ai4i2020.csv             dataset (UCI, licença CC BY 4.0)
@@ -52,6 +53,7 @@ As três etapas estão ligadas:
    python main.py --rapido   # usa os melhores parâmetros já guardados (cerca de 1 minuto)
    python demo.py            # resumo dos resultados e previsões de exemplo (segundos)
    ```
+   Para a apresentação, abrir `notebooks/apresentacao.ipynb` no Jupyter e fazer *Run All*. O notebook não treina nada: mostra as figuras e as tabelas de `resultados/` pela ordem do CRISP-DM e termina com uma demonstração do modelo.
    Em alternativa, abrir os scripts `01`, `02` e `03` no Spyder e corrê-los por ordem. No Spyder, o modo rápido do script 03 ativa-se escrevendo `RAPIDO = True`.
 
 O modo rápido dá exatamente os mesmos resultados, porque só salta a procura dos hiperparâmetros. Usa-se `random_state = 42`, por isso os resultados são sempre os mesmos.
