@@ -19,27 +19,42 @@ O modelo final é um **Random Forest** otimizado com `GridSearchCV`, com limiar 
 
 Para comparação, o *baseline* que diz sempre "sem avaria" tem 96,6% de accuracy mas não deteta nenhuma avaria.
 
-## Ficheiros
-| Ficheiro | Conteúdo | Fases do CRISP-DM |
-| --- | --- | --- |
-| `ai4i2020.csv` | Dataset (UCI Machine Learning Repository, licença CC BY 4.0) | – |
-| `01_analise_exploratoria.py` | Qualidade dos dados e análise exploratória | Compreensão do negócio e dos dados |
-| `02_preparacao_modelos.py` / `.ipynb` | Outliers, variáveis derivadas, divisão treino/validação/teste, pipeline e primeiros modelos | Preparação dos dados e modelação |
-| `03_modelacao_avancada.py` / `.ipynb` | Validação cruzada, `GridSearchCV`, overfitting/underfitting, limiar, avaliação no teste e interpretação | Modelação e avaliação |
-| `figuras/` | Gráficos gerados pelos scripts | – |
-| `relatorio/` | Relatório final (Word e PDF, template ISLA) | – |
+## Estrutura do projeto
+```
+ml2_detecao_falhas/
+├── main.py                       corre as 3 etapas por ordem (opção --rapido)
+├── 01_analise_exploratoria.py    Etapa 1 · compreensão do negócio e dos dados
+├── 02_preparacao_modelos.py      Etapa 2 · preparação dos dados e primeiros modelos
+├── 03_modelacao_avancada.py      Etapa 3 · validação cruzada, otimização, limiar, teste e interpretação
+├── demo.py                       demonstração rápida com o modelo guardado
+├── src/
+│   └── preparacao.py             código partilhado: leitura, variáveis derivadas, divisão e pipeline
+├── data/ai4i2020.csv             dataset (UCI, licença CC BY 4.0)
+├── figuras/                      gráficos gerados pelos scripts
+├── resultados/                   tabelas (.csv), parâmetros (.json) e modelo final (.joblib)
+└── relatorio/                    relatório final (Word e PDF, template ISLA)
+```
 
-Os notebooks têm o mesmo código dos scripts, explicado passo a passo e já executado.
+As três etapas estão ligadas:
+- usam todas o **mesmo módulo** `src/preparacao.py`, por isso a leitura, as variáveis derivadas, a divisão 70/15/15 e o pipeline são definidos uma só vez;
+- cada etapa **guarda os resultados** em `resultados/`, e a etapa seguinte parte deles (por exemplo, o script 03 começa por mostrar o F1 obtido no script 02);
+- o modelo final fica guardado em `resultados/modelo_final.joblib`, com o limiar de decisão, e pode ser usado sem voltar a treinar.
 
 ## Como executar
-1. Guardar todos os ficheiros na **mesma pasta**, de preferência local e não sincronizada com o OneDrive, para evitar erros de *timeout* na leitura do CSV.
+1. Guardar a pasta do projeto num sítio local, de preferência não sincronizado com o OneDrive, para evitar erros de *timeout* na leitura do CSV.
 2. Instalar as bibliotecas:
    ```bash
    pip install -r requirements.txt
    ```
-3. Correr os scripts por ordem no Spyder (ou `python 01_analise_exploratoria.py`, depois `02` e `03`). Em alternativa, abrir os notebooks no Jupyter e fazer *Run All*.
+3. Correr tudo de uma vez:
+   ```bash
+   python main.py            # completo, com GridSearchCV (cerca de 3 minutos)
+   python main.py --rapido   # usa os melhores parâmetros já guardados (cerca de 1 minuto)
+   python demo.py            # resumo dos resultados e previsões de exemplo (segundos)
+   ```
+   Em alternativa, abrir os scripts `01`, `02` e `03` no Spyder e corrê-los por ordem. No Spyder, o modo rápido do script 03 ativa-se escrevendo `RAPIDO = True`.
 
-O script `03` demora entre 5 e 10 minutos, por causa do `GridSearchCV`. Todas as figuras são guardadas em `figuras/`. Usa-se `random_state = 42`, por isso os resultados são sempre os mesmos.
+O modo rápido dá exatamente os mesmos resultados, porque só salta a procura dos hiperparâmetros. Usa-se `random_state = 42`, por isso os resultados são sempre os mesmos.
 
 Versões testadas: Python 3.13, pandas 3.0, NumPy 2.5, matplotlib 3.11, seaborn 0.13 e scikit-learn 1.9. O código precisa de scikit-learn 1.4 ou superior.
 

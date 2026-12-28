@@ -1,0 +1,6 @@
+tipo,casos_no_teste,detetadas,recall
+TWF,8,1,0.125
+HDF,18,17,0.9444444444444444
+PWF,13,12,0.9230769230769231
+OSF,15,15,1.0
+RNF,0,0,

@@ -1,0 +1,9 @@
+{
+  "maior_f1": "Gradient Boosting",
+  "margem_dp": 0.026033193275930712,
+  "empatados": [
+    "Gradient Boosting",
+    "Random Forest"
+  ],
+  "modelo_final": "Random Forest"
+}

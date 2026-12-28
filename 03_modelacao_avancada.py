@@ -2,14 +2,15 @@
 """
 Machine Learning II - CTeSP em Desenvolvimento de Aplicações de Inteligência Artificial - ISLA Gaia - 2026/2027
 Tema 8 - "Deteção de falhas ou manutenção preditiva"
-Etapa 3 - Modelação avançada e avaliação (CRISP-DM: modelação e avaliação)
+Etapa 3 de 3 - Modelação avançada e avaliação (CRISP-DM: modelação e avaliação)
 
 Estudante: Giuliana Avelar Finochio (A22502185)
 Dataset: AI4I 2020 Predictive Maintenance Dataset (UCI Machine Learning Repository)
-Ficheiro esperado na mesma pasta do script: ai4i2020.csv
+Dados em data/ai4i2020.csv. Usa o módulo comum src/preparacao.py.
+Vem depois de: 02_preparacao_modelos.py (lê os resultados dele em resultados/).
 
 O que este script faz:
-  1. repete a preparação dos dados (mesma divisão e mesmo pipeline do script 02);
+  1. usa a mesma preparação dos dados do script 02 (módulo comum: mesma divisão e mesmo pipeline);
   2. compara os modelos com validação cruzada estratificada (5 folds);
   3. otimiza os hiperparâmetros com GridSearchCV;
   4. analisa overfitting/underfitting (treino vs. validação cruzada e curvas);
@@ -23,69 +24,67 @@ Protocolo experimental (definido antes de ver os resultados):
   - referência: baseline que prevê sempre "sem avaria";
   - um modelo só é considerado melhor se a diferença de F1 for maior do que o desvio-padrão entre folds.
 
-Tempo de execução aproximado: 5 a 10 minutos (por causa do GridSearchCV).
+Tempo de execução: cerca de 3 a 4 minutos (por causa do GridSearchCV).
+Modo rápido:  python 03_modelacao_avancada.py --rapido
+  -> não repete o GridSearchCV e usa os melhores parâmetros guardados em resultados/melhores_parametros.json
+     (útil na apresentação; os resultados são os mesmos).
+
+Tudo o que este script calcula fica guardado em resultados/ (tabelas .csv, limiar e modelo final .joblib).
 """
 
 # ---------------------------------------------------------------
 # 1. Bibliotecas
 # ---------------------------------------------------------------
-import os                                                    # pastas
+import sys                                                   # caminho do projeto (para encontrar src/)
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent))     # funciona no Spyder, no terminal e no main.py
 import time                                                  # medir tempos de treino
+import joblib                                                # guardar o modelo final num ficheiro
 import numpy as np                                           # contas
 import pandas as pd                                          # tabelas
 import matplotlib.pyplot as plt                              # gráficos
 import seaborn as sns                                        # gráficos estatísticos
 
-from sklearn.model_selection import (train_test_split, StratifiedKFold, cross_validate,
-                                     cross_val_predict, GridSearchCV, learning_curve,
-                                     validation_curve)       # divisão, validação cruzada e curvas
-from sklearn.compose import ColumnTransformer                # numéricas e categóricas em separado
-from sklearn.pipeline import Pipeline                        # pré-processamento + modelo num só objeto
-from sklearn.impute import SimpleImputer                     # valores omissos (mediana)
-from sklearn.preprocessing import StandardScaler, OneHotEncoder   # normalização e codificação
+from sklearn.model_selection import (StratifiedKFold, cross_validate, cross_val_predict,
+                                     GridSearchCV, learning_curve, validation_curve)   # validação cruzada e curvas
 from sklearn.dummy import DummyClassifier                    # baseline
 from sklearn.linear_model import LogisticRegression          # Regressão Logística
 from sklearn.tree import DecisionTreeClassifier              # Árvore de Decisão
 from sklearn.ensemble import RandomForestClassifier, GradientBoostingClassifier   # ensembles
-from sklearn.utils.class_weight import compute_sample_weight # pesos por amostra (Gradient Boosting)
 from sklearn.inspection import permutation_importance        # importância por permutação
 from sklearn.metrics import (f1_score, recall_score, precision_score, accuracy_score,
                              roc_auc_score, average_precision_score, precision_recall_curve,
                              confusion_matrix, ConfusionMatrixDisplay, make_scorer)   # métricas
 
-SEED = 42                                                    # resultados reproduzíveis
+# Módulo comum: leitura, variáveis criadas, divisão e pipeline (iguais nas 3 etapas)
+from src.preparacao import (carregar_dados, criar_variaveis, dividir, criar_pipeline, pesos,
+                            guardar_tabela, ler_tabela, guardar_json, ler_json,
+                            SEED, NUM, CAT, MODOS, NOMES, PASTA_FIG, PASTA_RES)
+
 pd.set_option("display.width", 200)                          # tabelas completas na consola
 pd.set_option("display.max_columns", None)
 sns.set_theme(style="whitegrid")                             # estilo dos gráficos
-PASTA_FIG = "figuras"                                        # pasta das figuras
-os.makedirs(PASTA_FIG, exist_ok=True)
 RECALL_MIN = 0.80                                            # restrição de recall do protocolo
+RAPIDO = "--rapido" in sys.argv                              # True -> salta o GridSearchCV (no Spyder: RAPIDO = True)
+num, cat, modos = NUM, CAT, MODOS                            # 8 numéricas, 1 categórica, 5 tipos de avaria
 
 # ---------------------------------------------------------------
-# 2. Preparação dos dados (igual ao script 02)
+# 2. Ponto de partida: o que a etapa 2 concluiu
 # ---------------------------------------------------------------
-df_orig = pd.read_csv("ai4i2020.csv")                        # dados originais (guardados para a interpretação)
-df = df_orig.rename(columns={
-    "Product ID": "product_id", "Type": "tipo",
-    "Air temperature [K]": "temp_ar", "Process temperature [K]": "temp_processo",
-    "Rotational speed [rpm]": "velocidade", "Torque [Nm]": "binario",
-    "Tool wear [min]": "desgaste", "Machine failure": "falha",
-})
-modos = ["TWF", "HDF", "PWF", "OSF", "RNF"]                  # tipos de avaria (só para interpretar)
-df = df.drop(columns=["UDI", "product_id"] + modos)          # identificadores e fuga de dados
-df["dif_temp"] = df["temp_processo"] - df["temp_ar"]         # variáveis derivadas (script 02)
-df["potencia"] = df["binario"] * df["velocidade"] * 2 * np.pi / 60
-df["desgaste_x_binario"] = df["desgaste"] * df["binario"]
+res_etapa2 = ler_tabela("02_resultados_validacao")           # guardado pelo script 02
+if res_etapa2 is not None:
+    print("Resultados da etapa 2 (conjunto de validação, F1):")
+    print(res_etapa2.pivot_table(index="modelo", columns="experiencia", values="f1").round(3), "\n")
+else:
+    print("(Ainda não há resultados da etapa 2 em resultados/ - correr primeiro 02_preparacao_modelos.py)\n")
 
-num = ["temp_ar", "temp_processo", "velocidade", "binario", "desgaste",
-       "dif_temp", "potencia", "desgaste_x_binario"]         # 8 numéricas (conjunto completo)
-cat = ["tipo"]                                               # 1 categórica
-X = df[num + cat]                                            # preditoras
-y = df["falha"]                                              # alvo
-
-# Mesma divisão 70/15/15 do script 02 (mesma semente -> mesmos registos em cada conjunto)
-X_treino, X_temp, y_treino, y_temp = train_test_split(X, y, test_size=0.30, random_state=SEED, stratify=y)
-X_val, X_teste, y_val, y_teste = train_test_split(X_temp, y_temp, test_size=0.50, random_state=SEED, stratify=y_temp)
+# ---------------------------------------------------------------
+# 3. Preparação dos dados (a mesma do script 02, via módulo comum)
+# ---------------------------------------------------------------
+df_orig = carregar_dados(remover_colunas=False)              # com os tipos de avaria (só para interpretar)
+df = criar_variaveis(carregar_dados())                       # sem identificadores nem fuga de dados + 3 derivadas
+X_treino, X_val, X_teste, y_treino, y_val, y_teste = dividir(df)   # mesma divisão 70/15/15 (mesma semente)
+X_treino, X_val, X_teste = X_treino[num + cat], X_val[num + cat], X_teste[num + cat]   # 8 numéricas + tipo
 
 # Na modelação avançada a validação cruzada substitui o conjunto de validação:
 # juntamos treino + validação (85%) para treinar e validar com 5 folds. O teste continua guardado.
@@ -93,30 +92,12 @@ X_dev = pd.concat([X_treino, X_val])
 y_dev = pd.concat([y_treino, y_val])
 print(f"Treino+validação: {len(y_dev)} registos ({y_dev.sum()} avarias) | Teste: {len(y_teste)} ({y_teste.sum()} avarias)")
 
-def criar_preprocessamento():
-    """Numéricas -> mediana + normalização; tipo -> one-hot (aprendido só nos dados de treino de cada fold)."""
-    return ColumnTransformer([
-        ("num", Pipeline([("imputacao", SimpleImputer(strategy="median")),
-                          ("normalizacao", StandardScaler())]), num),
-        ("cat", OneHotEncoder(handle_unknown="ignore"), cat),
-    ])
-
-def criar_pipeline(modelo):
-    """Junta o pré-processamento e o modelo num só Pipeline."""
-    return Pipeline([("pre", criar_preprocessamento()), ("modelo", modelo)])
-
-def pesos(modelo, y_):
-    """O Gradient Boosting não tem class_weight: usamos sample_weight com o mesmo efeito."""
-    if isinstance(modelo, GradientBoostingClassifier):
-        return {"modelo__sample_weight": compute_sample_weight("balanced", y_)}
-    return {}
-
 cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=SEED)   # 5 folds com a mesma % de avarias
 metricas = {"f1": "f1", "recall": "recall", "roc_auc": "roc_auc",
             "precision": make_scorer(precision_score, zero_division=0)}   # zero_division evita avisos no baseline
 
 # ---------------------------------------------------------------
-# 3. Validação cruzada dos modelos com parâmetros por defeito
+# 4. Validação cruzada dos modelos com parâmetros por defeito
 # ---------------------------------------------------------------
 modelos = {
     "Baseline": DummyClassifier(strategy="most_frequent"),
@@ -141,9 +122,10 @@ def validar(nome, modelo):
 
 res_cv = pd.DataFrame([validar(n, m) for n, m in modelos.items()]).set_index("modelo")
 print("\nValidação cruzada (5 folds) - parâmetros por defeito:\n", res_cv.round(3))
+guardar_tabela(res_cv, "03_cv_defeito")
 
 # ---------------------------------------------------------------
-# 4. Otimização de hiperparâmetros (GridSearchCV, scoring = F1)
+# 5. Otimização de hiperparâmetros (GridSearchCV, scoring = F1)
 # ---------------------------------------------------------------
 grelhas = {
     "Regressão Logística": {"modelo__C": [0.01, 0.1, 1, 10]},
@@ -157,7 +139,16 @@ grelhas = {
                           "modelo__max_depth": [3, 5]},
 }
 otimizados, melhores_param = {}, {}
+guardados = ler_json("melhores_parametros") if RAPIDO else None
+if RAPIDO and guardados is None:
+    print("Modo rápido pedido, mas ainda não há parâmetros guardados: corre o GridSearchCV completo.")
 for nome, grelha in grelhas.items():
+    if guardados is not None:                                # modo rápido: usa os parâmetros já encontrados
+        melhores_param[nome] = guardados[nome]
+        otimizados[nome] = criar_pipeline(modelos[nome]).set_params(
+            **{f"modelo__{k}": v for k, v in guardados[nome].items()}).named_steps["modelo"]
+        print(f"{nome}: parâmetros guardados {melhores_param[nome]} (GridSearchCV não repetido)")
+        continue
     inicio = time.time()
     gs = GridSearchCV(criar_pipeline(modelos[nome]), grelha, scoring="f1", cv=cv, n_jobs=-1)
     gs.fit(X_dev, y_dev, **pesos(modelos[nome], y_dev))      # procura a melhor combinação
@@ -165,6 +156,9 @@ for nome, grelha in grelhas.items():
     melhores_param[nome] = {k.replace("modelo__", ""): v for k, v in gs.best_params_.items()}
     print(f"{nome}: melhores parâmetros {melhores_param[nome]} | F1 (CV) = {gs.best_score_:.3f} "
           f"| {len(gs.cv_results_['params'])} combinações em {time.time() - inicio:.0f} s")
+
+if guardados is None:
+    guardar_json(melhores_param, "melhores_parametros")      # para o modo rápido e para o relatório
 
 # Validação cruzada dos modelos otimizados (mesmos folds -> comparação justa)
 res_opt = pd.DataFrame([validar(n, m) for n, m in otimizados.items()]).set_index("modelo")
@@ -177,6 +171,8 @@ comparacao = pd.DataFrame({
     "ROC-AUC otimizado": res_opt["roc_auc"],
 })
 print("\nAntes e depois da otimização (validação cruzada):\n", comparacao.round(3))
+guardar_tabela(res_opt, "03_cv_otimizado")
+guardar_tabela(comparacao, "03_comparacao_otimizacao")
 
 # Gráfico: F1 (média ± desvio-padrão) por modelo, antes e depois da otimização
 fig, ax = plt.subplots(figsize=(9, 4.5))
@@ -192,7 +188,7 @@ ax.set_xticks(xpos); ax.set_xticklabels(nomes)
 ax.set_ylim(0, 1.05); ax.set_ylabel("F1 (média dos 5 folds)")
 ax.set_title("Validação cruzada: F1 antes e depois da otimização (barras de erro = desvio-padrão)")
 ax.legend(loc="upper left")
-plt.tight_layout(); plt.savefig(f"{PASTA_FIG}/f3_fig1_cv_otimizacao.png", dpi=200); plt.show()
+plt.tight_layout(); plt.savefig(PASTA_FIG / "f3_fig1_cv_otimizacao.png", dpi=200); plt.show()
 
 # Escolha do modelo final (regra do protocolo):
 #  - o modelo com maior F1 só "ganha" se a vantagem for maior do que o desvio-padrão entre folds;
@@ -206,11 +202,13 @@ final_nome = res_opt.loc[empatados, "recall"].idxmax()                 # desempa
 print(f"\nMaior F1: {topo} ({ordem.iloc[0]:.3f}, dp = {margem:.3f}). Modelos equivalentes: {empatados}")
 print(f"Modelo final (desempate pelo recall): {final_nome} | F1 = {res_opt.loc[final_nome, 'f1']:.3f}, "
       f"recall = {res_opt.loc[final_nome, 'recall']:.3f}")
+guardar_json({"maior_f1": topo, "margem_dp": float(margem), "empatados": empatados,
+              "modelo_final": final_nome}, "escolha_modelo")
 
 # ---------------------------------------------------------------
-# 5. Overfitting / underfitting
+# 6. Overfitting / underfitting
 # ---------------------------------------------------------------
-# 5.1 F1 no treino vs. F1 na validação cruzada (diferença grande = overfitting)
+# 6.1 F1 no treino vs. F1 na validação cruzada (diferença grande = overfitting)
 gap = pd.DataFrame({
     "F1 treino (defeito)": res_cv.loc[nomes, "f1_treino"], "F1 CV (defeito)": res_cv.loc[nomes, "f1"],
     "F1 treino (otimizado)": res_opt["f1_treino"], "F1 CV (otimizado)": res_opt["f1"],
@@ -218,8 +216,9 @@ gap = pd.DataFrame({
 gap["diferença (defeito)"] = gap["F1 treino (defeito)"] - gap["F1 CV (defeito)"]
 gap["diferença (otimizado)"] = gap["F1 treino (otimizado)"] - gap["F1 CV (otimizado)"]
 print("\nTreino vs. validação cruzada (F1):\n", gap.round(3))
+guardar_tabela(gap, "03_overfitting")
 
-# 5.2 Curva de validação: profundidade da Árvore de Decisão (mostra underfitting e overfitting)
+# 6.2 Curva de validação: profundidade da Árvore de Decisão (mostra underfitting e overfitting)
 profundidades = [1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 20]
 tr, va = validation_curve(criar_pipeline(DecisionTreeClassifier(class_weight="balanced", random_state=SEED)),
                           X_dev, y_dev, param_name="modelo__max_depth", param_range=profundidades,
@@ -232,8 +231,9 @@ axes[0].set_xlabel("Profundidade máxima da árvore (max_depth)"); axes[0].set_y
 axes[0].set_title("Curva de validação - Árvore de Decisão"); axes[0].legend(); axes[0].set_ylim(0, 1.05)
 curva_val = pd.DataFrame({"max_depth": profundidades, "F1 treino": tr.mean(1), "F1 CV": va.mean(1)})
 print("\nCurva de validação (Árvore de Decisão):\n", curva_val.round(3))
+guardar_tabela(curva_val.set_index("max_depth"), "03_curva_validacao")
 
-# 5.3 Curva de aprendizagem do modelo final (o desempenho melhora com mais dados?)
+# 6.3 Curva de aprendizagem do modelo final (o desempenho melhora com mais dados?)
 tamanhos, tr_lc, va_lc = learning_curve(
     criar_pipeline(otimizados[final_nome]), X_dev, y_dev, cv=cv, scoring="f1",
     train_sizes=np.linspace(0.1, 1.0, 6), n_jobs=-1, params=pesos(otimizados[final_nome], y_dev))
@@ -242,12 +242,13 @@ axes[1].plot(tamanhos, va_lc.mean(1), "o-", color="#4C72B0", label="Validação 
 axes[1].fill_between(tamanhos, va_lc.mean(1) - va_lc.std(1), va_lc.mean(1) + va_lc.std(1), color="#4C72B0", alpha=0.15)
 axes[1].set_xlabel("N.º de registos de treino"); axes[1].set_ylabel("F1")
 axes[1].set_title(f"Curva de aprendizagem - {final_nome}"); axes[1].legend(); axes[1].set_ylim(0, 1.05)
-plt.tight_layout(); plt.savefig(f"{PASTA_FIG}/f3_fig2_overfitting.png", dpi=200); plt.show()
+plt.tight_layout(); plt.savefig(PASTA_FIG / "f3_fig2_overfitting.png", dpi=200); plt.show()
 curva_apr = pd.DataFrame({"registos": tamanhos, "F1 treino": tr_lc.mean(1), "F1 CV": va_lc.mean(1)})
 print("\nCurva de aprendizagem:\n", curva_apr.round(3))
+guardar_tabela(curva_apr.set_index("registos"), "03_curva_aprendizagem")
 
 # ---------------------------------------------------------------
-# 6. Limiar de decisão (escolhido SEM usar o teste)
+# 7. Limiar de decisão (escolhido SEM usar o teste)
 # ---------------------------------------------------------------
 # Probabilidades "fora do fold": cada registo é previsto por um modelo que não o viu no treino.
 modelo_final = otimizados[final_nome]
@@ -264,6 +265,10 @@ print(f"\nLimiar escolhido: {limiar:.3f} | na validação cruzada: F1 = {f1s[i_b
 prev_05 = (prob_oof >= 0.5).astype(int)
 print(f"Com o limiar 0,5: F1 = {f1_score(y_dev, prev_05):.3f}, recall = {recall_score(y_dev, prev_05):.3f}, "
       f"precisão = {precision_score(y_dev, prev_05):.3f}")
+guardar_json({"limiar": limiar, "recall_min": RECALL_MIN,
+              "cv_limiar": {"f1": float(f1s[i_best]), "recall": float(rec[i_best]), "precision": float(prec[i_best])},
+              "cv_0.5": {"f1": float(f1_score(y_dev, prev_05)), "recall": float(recall_score(y_dev, prev_05)),
+                         "precision": float(precision_score(y_dev, prev_05))}}, "limiar")
 
 fig, ax = plt.subplots(figsize=(7, 4.5))
 ax.plot(lim, prec[:-1], color="#4C72B0", label="Precisão")
@@ -275,10 +280,10 @@ ax.axhline(RECALL_MIN, color="#C44E52", ls=":", alpha=0.5)
 ax.set_xlabel("Limiar de decisão (probabilidade de avaria)"); ax.set_ylabel("Valor")
 ax.set_title(f"Precisão, recall e F1 por limiar - {final_nome} (validação cruzada)")
 ax.legend(loc="lower left", fontsize=8); ax.set_ylim(0, 1.05)
-plt.tight_layout(); plt.savefig(f"{PASTA_FIG}/f3_fig3_limiar.png", dpi=200); plt.show()
+plt.tight_layout(); plt.savefig(PASTA_FIG / "f3_fig3_limiar.png", dpi=200); plt.show()
 
 # ---------------------------------------------------------------
-# 7. Avaliação final no TESTE (uma única vez)
+# 8. Avaliação final no TESTE (uma única vez)
 # ---------------------------------------------------------------
 final = criar_pipeline(modelo_final)
 final.fit(X_dev, y_dev, **pesos(modelo_final, y_dev))                 # treino com treino + validação
@@ -303,33 +308,36 @@ res_teste = pd.DataFrame([
     resumo(f"{final_nome} (limiar {limiar_txt})", y_teste, prev_teste, prob_teste),
 ]).set_index("modelo")
 print("\nResultados no TESTE:\n", res_teste.round(3))
+guardar_tabela(res_teste, "03_resultados_teste")
+
+# Guarda o modelo final (pipeline completo + limiar): pode ser usado sem treinar de novo
+joblib.dump({"pipeline": final, "limiar": limiar, "modelo": final_nome, "colunas": num + cat},
+            PASTA_RES / "modelo_final.joblib")
+print("Modelo final guardado em resultados/modelo_final.joblib")
 
 fig, axes = plt.subplots(1, 2, figsize=(10, 4))
 for ax, (titulo, prev) in zip(axes, [("Baseline", prev_base), (f"{final_nome} (limiar {limiar_txt})", prev_teste)]):
     ConfusionMatrixDisplay(confusion_matrix(y_teste, prev), display_labels=["Sem avaria", "Avaria"]).plot(
         ax=ax, cmap="Blues", colorbar=False)
     ax.set_title(titulo); ax.set_xlabel("Previsto"); ax.set_ylabel("Real"); ax.grid(False)
-plt.tight_layout(); plt.savefig(f"{PASTA_FIG}/f3_fig4_teste.png", dpi=200); plt.show()
+plt.tight_layout(); plt.savefig(PASTA_FIG / "f3_fig4_teste.png", dpi=200); plt.show()
 
 # ---------------------------------------------------------------
-# 8. Interpretação
+# 9. Interpretação
 # ---------------------------------------------------------------
-# 8.1 Importância por permutação no teste: quanto cai o F1 quando baralhamos cada variável
+# 9.1 Importância por permutação no teste: quanto cai o F1 quando baralhamos cada variável
 imp = permutation_importance(final, X_teste, y_teste, scoring="f1", n_repeats=10, random_state=SEED, n_jobs=-1)
-NOMES = {"temp_ar": "Temperatura do ar", "temp_processo": "Temperatura do processo",
-         "velocidade": "Velocidade de rotação", "binario": "Binário", "desgaste": "Desgaste",
-         "tipo": "Tipo de produto", "dif_temp": "Diferença de temperaturas",
-         "potencia": "Potência", "desgaste_x_binario": "Desgaste × binário"}
 importancia = pd.DataFrame({"media": imp.importances_mean, "dp": imp.importances_std},
                            index=X_teste.columns).sort_values("media", ascending=False)
 print("\nImportância por permutação (queda do F1 no teste):\n", importancia.round(3))
+guardar_tabela(importancia, "03_importancia")
 fig, ax = plt.subplots(figsize=(7, 4))
 imp_plot = importancia.rename(index=NOMES).sort_values("media")
 ax.barh(imp_plot.index, imp_plot["media"], xerr=imp_plot["dp"], color="#4C72B0", capsize=3)
 ax.set_xlabel("Queda do F1 quando a variável é baralhada"); ax.set_title(f"Importância por permutação - {final_nome} (teste)")
-plt.tight_layout(); plt.savefig(f"{PASTA_FIG}/f3_fig5_importancia.png", dpi=200); plt.show()
+plt.tight_layout(); plt.savefig(PASTA_FIG / "f3_fig5_importancia.png", dpi=200); plt.show()
 
-# 8.2 Recall por tipo de avaria no teste (as colunas TWF... só são usadas aqui, para analisar)
+# 9.2 Recall por tipo de avaria no teste (as colunas TWF... só são usadas aqui, para analisar)
 modos_teste = df_orig.loc[X_teste.index, modos]
 por_modo = []
 for m in modos:
@@ -339,15 +347,19 @@ for m in modos:
                      "recall": prev_teste[mask.values].mean() if mask.sum() else np.nan})
 por_modo = pd.DataFrame(por_modo).set_index("tipo")
 print("\nRecall por tipo de avaria (teste):\n", por_modo.round(3))
+guardar_tabela(por_modo, "03_recall_por_tipo")
 print("Registos RNF no teste com falha = 0 (inconsistência das etiquetas):",
       int(((modos_teste["RNF"] == 1) & (y_teste == 0)).sum()))
 sem_modo = (y_teste.values == 1) & (modos_teste.sum(axis=1).values == 0)
 print("Avarias no teste sem tipo indicado:", int(sem_modo.sum()), "| detetadas:", int(prev_teste[sem_modo].sum()))
 
-# 8.3 Erros: avarias falhadas (falsos negativos) e falsos alarmes, com as condições de funcionamento
+# 9.3 Erros: avarias falhadas (falsos negativos) e falsos alarmes, com as condições de funcionamento
 erros = X_teste.copy()
 erros["real"], erros["previsto"], erros["prob"] = y_teste.values, prev_teste, prob_teste.round(3)
 falhadas = erros[(erros.real == 1) & (erros.previsto == 0)].join(modos_teste)
 print("\nAvarias que o modelo falhou (falsos negativos):\n", falhadas.round(2))
+guardar_tabela(falhadas, "03_avarias_falhadas")
 falsos = erros[(erros.real == 0) & (erros.previsto == 1)]
 print("\nFalsos alarmes:", len(falsos))
+
+print("\nFim. Tabelas, limiar e modelo final em resultados/; figuras em figuras/.")
